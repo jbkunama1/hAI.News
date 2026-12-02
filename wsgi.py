@@ -1,7 +1,7 @@
 import json
 import time
 import xml.etree.ElementTree as ET
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, parse_qsl, urlencode
 from flask import jsonify, request
 from app import app, lock, wake, db, text
 
@@ -18,6 +18,61 @@ def public_refresh():
     last_manual[0] = time.time()
     wake.set()
     return jsonify(ok=True, refreshing=True)
+
+def norm_url(u):
+    u = str(u or '').strip()
+    try:
+        p = urlsplit(u)
+        host = (p.hostname or '').lower()
+    except ValueError:
+        return u.lower()
+    if host.startswith('www.'):
+        host = host[4:]
+    q = sorted((k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not (k.lower().startswith('utm_') or k.lower() in ('fbclid', 'gclid')))
+    return host + p.path.rstrip('/') + ('?' + urlencode(q) if q else '')
+
+def dup_groups(c):
+    rows = c.execute('SELECT f.id,f.name,f.url,f.category,f.enabled,f.last_success,f.error,(SELECT COUNT(*) FROM articles a WHERE a.feed_id=f.id) AS articles FROM feeds f').fetchall()
+    groups = {}
+    for r in rows:
+        groups.setdefault(norm_url(r['url']), []).append(dict(r))
+    out = []
+    for key, items in groups.items():
+        if len(items) < 2:
+            continue
+        items.sort(key=lambda f: (f['enabled'] or 0, f['url'].startswith('https://'), f['last_success'] or 0, f['articles'], -f['id']), reverse=True)
+        for i, f in enumerate(items):
+            f['keep'] = i == 0
+        out.append({'key': key, 'feeds': items})
+    return out
+
+@app.before_request
+def block_similar_feed():
+    if request.method == 'POST' and request.path == '/api/admin/feeds':
+        d = request.get_json(silent=True) or {}
+        n = norm_url(d.get('url', ''))
+        with db() as c:
+            for r in c.execute('SELECT name,url FROM feeds'):
+                if norm_url(r['url']) == n:
+                    return jsonify(error='Ähnliche Quelle existiert bereits: %s (%s)' % (r['name'], r['url'])), 400
+
+@app.get('/api/admin/feeds/duplicates')
+def feed_duplicates():
+    with db() as c:
+        groups = dup_groups(c)
+    return jsonify(groups=groups, remove_count=sum(len(g['feeds']) - 1 for g in groups))
+
+@app.post('/api/admin/feeds/duplicates/merge')
+def merge_duplicates():
+    merged = moved = 0
+    with db() as c:
+        for g in dup_groups(c):
+            keep = g['feeds'][0]['id']
+            for f in g['feeds'][1:]:
+                moved += c.execute('UPDATE articles SET feed_id=? WHERE feed_id=?', (keep, f['id'])).rowcount
+                c.execute('DELETE FROM feeds WHERE id=?', (f['id'],))
+                merged += 1
+    return jsonify(ok=True, merged=merged, moved=moved)
 
 def pick(d, *keys):
     for k in keys:
@@ -103,22 +158,23 @@ def import_feeds():
         raise ValueError('Zu viele Einträge (max. %d pro Import)' % MAX_IMPORT)
     added = dup = 0
     invalid = []
-    seen = set()
     with db() as c:
+        known = {norm_url(r['url']) for r in c.execute('SELECT url FROM feeds')}
         for name, url, cat in rows:
             url = str(url or '').strip()
             if not valid_url(url):
                 invalid.append(url[:80] or '(leer)')
                 continue
-            if url in seen:
+            n = norm_url(url)
+            if n in known:
                 dup += 1
                 continue
-            seen.add(url)
             name = text(name)[:100] or urlparse(url).hostname
             cat = text(cat)[:50] or default
             cur = c.execute('INSERT OR IGNORE INTO feeds(name,url,category) VALUES(?,?,?)', (name, url, cat))
             if cur.rowcount:
                 added += 1
+                known.add(n)
             else:
                 dup += 1
     if added:
