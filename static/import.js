@@ -1,0 +1,4 @@
+(()=>{const EX=JSON.stringify({feeds:[{name:'Beispiel Quelle',url:'https://example.com/feed.xml',category:'Nachrichten'},{name:'Zweite Quelle',url:'https://example.org/rss',category:'Technologie'}]},null,2);
+$('#importFile').onchange=async e=>{let f=e.target.files[0];if(f)$('#importText').value=await f.text()};
+$('#importExample').onclick=()=>{$('#importText').value=EX};
+$('#import').onsubmit=e=>{e.preventDefault();action(async()=>{$('#adminInfo').textContent='Import läuft …';let r=await api('admin/feeds/import','POST',{content:$('#importText').value,category:$('#import').elements.category.value});$('#adminInfo').textContent=`Import: ${r.added} neu, ${r.duplicates} bereits vorhanden, ${r.invalid_count} ungültig${r.invalid_count?' ('+r.invalid.join('; ')+')':''}.`;if(r.added){$('#importText').value='';$('#importFile').value='';await panel();page=0;await load()}})};})();
