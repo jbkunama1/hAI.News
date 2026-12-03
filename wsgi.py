@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import urlparse, urlsplit, parse_qsl, urlencode
@@ -7,6 +8,19 @@ from app import app, lock, wake, db, text
 
 last_manual = [0.0]
 MAX_IMPORT = 300
+MAX_PROFILES = 500
+CODE_RE = re.compile(r'^[A-Za-z0-9_-]{8,40}$')
+ALLOWED = {
+    'theme': {'auto', 'hell', 'dunkel', 'schwarz', 'sepia', 'nord', 'solarized', 'ozean', 'wald', 'rose', 'kontrast', 'aurora', 'neon', 'mocha', 'sunset', 'glas'},
+    'font': {'system', 'serif', 'mono', 'rund'},
+    'size': {'s', 'm', 'l', 'xl'},
+    'layout': {'standard', 'kompakt', 'text'},
+    'radius': {'rund', 'eckig'},
+    'readmode': {'grau', 'aus'},
+}
+
+with db() as _c:
+    _c.execute('CREATE TABLE IF NOT EXISTS prefs(code TEXT PRIMARY KEY, data TEXT NOT NULL, updated REAL)')
 
 @app.post('/api/refresh')
 def public_refresh():
@@ -18,6 +32,28 @@ def public_refresh():
     last_manual[0] = time.time()
     wake.set()
     return jsonify(ok=True, refreshing=True)
+
+@app.route('/api/prefs/<code>', methods=['GET', 'PUT'])
+def prefs(code):
+    if not CODE_RE.match(code):
+        raise ValueError('Ungültiger Profil-Code (8-40 Zeichen: A-Z a-z 0-9 _ -)')
+    if request.method == 'GET':
+        with db() as c:
+            r = c.execute('SELECT data FROM prefs WHERE code=?', (code,)).fetchone()
+        if not r:
+            return jsonify(error='Profil nicht gefunden'), 404
+        return jsonify(json.loads(r['data']))
+    request.max_content_length = 2048
+    d = request.get_json(silent=True) or {}
+    clean = {k: v for k, v in d.items() if k in ALLOWED and isinstance(v, str) and v in ALLOWED[k]}
+    if not clean:
+        raise ValueError('Keine gültigen Einstellungen')
+    with db() as c:
+        exists = c.execute('SELECT 1 FROM prefs WHERE code=?', (code,)).fetchone()
+        if not exists and c.execute('SELECT COUNT(*) FROM prefs').fetchone()[0] >= MAX_PROFILES:
+            raise ValueError('Profil-Limit erreicht')
+        c.execute('INSERT INTO prefs(code,data,updated) VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET data=excluded.data,updated=excluded.updated', (code, json.dumps(clean), time.time()))
+    return jsonify(ok=True)
 
 def norm_url(u):
     u = str(u or '').strip()

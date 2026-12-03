@@ -6,4 +6,17 @@ let h=el('h3','Doppelte Quellen'),row=el('div'),find=el('button','Doppelte suche
 $('#feedlist').previousElementSibling.before(h,row,box);
 function render(r){box.replaceChildren();if(!r.groups.length){merge.hidden=true;$('#adminInfo').textContent='Keine doppelten Quellen gefunden.';return}for(let g of r.groups){let d=el('div');d.className='feed';d.append(el('strong',g.key));for(let f of g.feeds)d.append(el('small',(f.keep?'✔ behalten: ':'✖ zusammenführen: ')+f.name+' · '+f.category+' · '+f.url+' · '+f.articles+' Artikel'+(f.enabled?'':' · deaktiviert')+(f.error?' · Abruffehler':'')));box.append(d)}merge.hidden=false;$('#adminInfo').textContent=`${r.groups.length} Gruppe(n), ${r.remove_count} Quelle(n) werden zusammengeführt. Artikel wandern zur behaltenen Quelle.`}
 find.onclick=()=>action(async()=>{render(await api('admin/feeds/duplicates'))});
-merge.onclick=()=>{if(confirm('Doppelte Quellen jetzt zusammenführen? Die mit ✖ markierten Quellen werden entfernt, ihre Artikel bleiben erhalten.'))action(async()=>{let r=await api('admin/feeds/duplicates/merge','POST',{});box.replaceChildren();merge.hidden=true;await panel();page=0;await load();$('#adminInfo').textContent=`${r.merged} Quelle(n) zusammengeführt, ${r.moved} Artikel übernommen.`})};})();
+merge.onclick=()=>{if(confirm('Doppelte Quellen jetzt zusammenführen? Die mit ✖ markierten Quellen werden entfernt, ihre Artikel bleiben erhalten.'))action(async()=>{let r=await api('admin/feeds/duplicates/merge','POST',{});box.replaceChildren();merge.hidden=true;await panel();page=0;await load();$('#adminInfo').textContent=`${r.merged} Quelle(n) zusammengeführt, ${r.moved} Artikel übernommen.`})};
+const KEYS=['theme','font','size','layout','radius','readmode'],ok=c=>/^[A-Za-z0-9_-]{8,40}$/.test(c);let code=localStorage.getItem('profile')||'',pt;
+let ph=el('h3','Profil'),pl=el('label','Profil-Code (optional, für geräteübergreifende Design-Einstellungen)'),pi=el('input'),pr=el('div'),pn=el('button','Neuer Code'),ps=el('button','Speichern'),pg=el('button','Laden'),pm=el('small','Ohne Code gelten die Einstellungen nur in diesem Browser und werden dort automatisch gespeichert.');
+pi.value=code;pi.maxLength=40;pi.autocomplete='off';pi.placeholder='Code erzeugen oder bestehenden eingeben';pl.append(pi);pr.className='row';pr.append(pn,ps,pg);
+document.querySelector('.opts').after(ph,pl,pr,pm);
+const say=t=>{pm.textContent=t};const snap=()=>Object.fromEntries(KEYS.map(k=>[k,$('#'+k).value]));
+const save=()=>api('prefs/'+code,'PUT',snap()).then(()=>say('Gespeichert für Profil '+code)).catch(e=>say(e.message));
+function push(){if(!ok(code))return;clearTimeout(pt);pt=setTimeout(save,600)}
+async function pull(quiet){try{let d=await api('prefs/'+code);for(let k of KEYS)if(typeof d[k]==='string')localStorage.setItem(k,d[k]);applyTheme();say('Profil '+code+' geladen')}catch(e){if(!quiet)say(e.message)}}
+pn.onclick=()=>{let a=new Uint8Array(12);crypto.getRandomValues(a);code=[...a].map(x=>'abcdefghjkmnpqrstuvwxyz23456789'[x%31]).join('');pi.value=code;localStorage.setItem('profile',code);save()};
+ps.onclick=()=>{let c=pi.value.trim();if(!ok(c))return say('Code: 8-40 Zeichen A-Z a-z 0-9 _ -');code=c;localStorage.setItem('profile',code);save()};
+pg.onclick=()=>{let c=pi.value.trim();if(!ok(c))return say('Code: 8-40 Zeichen A-Z a-z 0-9 _ -');code=c;localStorage.setItem('profile',code);pull(false)};
+for(let k of KEYS)$('#'+k).addEventListener('change',push);for(let b of ['#bigger','#smaller'])$(b).addEventListener('click',()=>setTimeout(push,0));
+if(ok(code))pull(true);})();
