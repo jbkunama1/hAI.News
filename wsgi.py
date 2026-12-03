@@ -17,6 +17,8 @@ ALLOWED = {
     'layout': {'standard', 'kompakt', 'text'},
     'radius': {'rund', 'eckig'},
     'readmode': {'grau', 'aus'},
+    'view': {'grid', 'liste', 'kompakt', 'text'},
+    'cols': {'auto', '1', '2', '3', '4'},
 }
 
 with db() as _c:
